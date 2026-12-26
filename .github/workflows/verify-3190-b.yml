@@ -1,0 +1,57 @@
+name: Verify 3190 part 2 (fork only)
+
+on:
+  push:
+    branches: [verify/3190-b]
+
+permissions:
+  contents: read
+
+env:
+  PKGS: ./internal/todos/... ./internal/embedding/...
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Tests of both packages with the fix
+        run: make test PKGS="-count=1 $PKGS"
+
+      - name: The new tests with the fix
+        run: go test -count=1 -v -run 'TestScan_LineLongerThanOneMiB|TestLoadSafetensorsF16_DamagedFileIsAnError' $PKGS
+
+      - name: Benchmark with the fix
+        run: go test -run '^$' -bench . -benchmem -count=5 ./internal/todos/
+
+      - name: golangci-lint on both packages
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        env:
+          GOMEMLIMIT: 6GiB
+          GOGC: '50'
+        with:
+          version: v2.14.0
+          args: --timeout=15m ./internal/todos/... ./internal/embedding/...
+          skip-save-cache: true
+
+      - name: Each new case without the fix
+        run: |
+          git checkout HEAD~2 -- internal/todos/scanner.go internal/embedding/potion.go
+          go test -run '^$' -bench . -benchmem -count=5 ./internal/todos/
+          if go test -count=1 -run TestScan_LineLongerThanOneMiB ./internal/todos/; then
+            echo "The TODO test passes without the fix"; exit 1
+          fi
+          for c in header_length_overflows header_length_past_the_end zero_dims negative_shape offsets_reversed shape_product_overflows; do
+            echo "== $c"
+            go test -count=1 -run "TestLoadSafetensorsF16_DamagedFileIsAnError/^$c\$" ./internal/embedding/ > case.log 2>&1 && echo "passes" || grep -m2 -E '^panic:|expected an error' case.log
+          done
