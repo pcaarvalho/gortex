@@ -3,6 +3,7 @@ package todos
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zzet/gortex/internal/graph"
@@ -249,4 +250,20 @@ func repeat(s string, n int) string {
 		out = append(out, s...)
 	}
 	return string(out)
+}
+
+func TestScan_LineLongerThanOneMiB(t *testing.T) {
+	src := []byte("// TODO: before\r\n" +
+		"var data = \"" + strings.Repeat("x", 1<<20) + "\"\n" +
+		"// FIXME: after\n" +
+		"// NOTE: last line without a newline")
+	got := Scan(src, defaultTags(), 200)
+	want := []Finding{
+		{Tag: "TODO", Text: "before", Line: 1},
+		{Tag: "FIXME", Text: "after", Line: 3},
+		{Tag: "NOTE", Text: "last line without a newline", Line: 4},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
 }

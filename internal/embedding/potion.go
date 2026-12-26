@@ -147,7 +147,7 @@ func loadSafetensorsF16(path string) ([]uint16, int, error) {
 		return nil, 0, fmt.Errorf("weights file too short")
 	}
 	hlen := binary.LittleEndian.Uint64(raw[:8])
-	if hlen == 0 || 8+hlen > uint64(len(raw)) {
+	if hlen == 0 || hlen > uint64(len(raw)-8) {
 		return nil, 0, fmt.Errorf("weights header out of range")
 	}
 	var header map[string]json.RawMessage
@@ -173,9 +173,12 @@ func loadSafetensorsF16(path string) ([]uint16, int, error) {
 		return nil, 0, fmt.Errorf("unexpected tensor shape/offsets")
 	}
 	rows, dims := info.Shape[0], info.Shape[1]
+	if rows < 1 || dims < 1 || rows > len(raw)/2/dims {
+		return nil, 0, fmt.Errorf("tensor shape %v does not fit the weights file", info.Shape)
+	}
 	start := 8 + int(hlen) + info.DataOffsets[0]
 	end := 8 + int(hlen) + info.DataOffsets[1]
-	if start < 0 || end > len(raw) || end-start != rows*dims*2 {
+	if start < 0 || end < start || end > len(raw) || end-start != rows*dims*2 {
 		return nil, 0, fmt.Errorf("tensor data out of range")
 	}
 	data := raw[start:end]

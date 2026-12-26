@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -210,5 +211,40 @@ func TestPotionProvider_GoldenAgainstReference(t *testing.T) {
 				t.Fatalf("Embed(%q)[%d] = %.6f, want %.6f", g.text, i, vec[i], w)
 			}
 		}
+	}
+}
+
+func TestLoadSafetensorsF16_DamagedFileIsAnError(t *testing.T) {
+	const tensor = `{"embeddings":{"dtype":"F16","shape":%s,"data_offsets":%s}}`
+	header := func(shape, offsets string) string { return fmt.Sprintf(tensor, shape, offsets) }
+	cases := []struct {
+		name   string
+		hlen   uint64 // 0: the real length of header
+		header string
+	}{
+		{"header length overflows", math.MaxUint64, header("[1,2]", "[0,4]")},
+		{"header length past the end", 1 << 20, header("[1,2]", "[0,4]")},
+		{"zero dims", 0, header("[1,0]", "[0,0]")},
+		{"negative shape", 0, header("[-1,-2]", "[0,4]")},
+		{"offsets reversed", 0, header("[-1,2]", "[4,0]")},
+		{"shape product overflows", 0, header("[4611686018427387904,2]", "[0,0]")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hlen := tc.hlen
+			if hlen == 0 {
+				hlen = uint64(len(tc.header))
+			}
+			raw := binary.LittleEndian.AppendUint64(nil, hlen)
+			raw = append(raw, tc.header...)
+			raw = append(raw, 0, 0, 0, 0)
+			path := filepath.Join(t.TempDir(), potionWeightsFile)
+			if err := os.WriteFile(path, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := loadSafetensorsF16(path); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
 	}
 }
